@@ -250,7 +250,7 @@ typedef struct {
 int picker_depth(uint32_t club, uint32_t team_index, const uint16_t *formation, uint32_t viewer, const Pick *xi,
                  const int *row_of, int rows, Depth *out);
 /* The kind of Pick best for tactic (option tactic_pick): the match engine's own cost of where each man plays, with
- * his Versatility and where the tactic moves him, the most match-fit first, and a bench that covers the tactic's
+ * where the tactic moves him (no hidden attribute), the most match-fit first, and a bench that covers the tactic's
  * lines. */
 #define PICK_FOR_TACTIC 5
 int picker_pick(uint32_t club, uint32_t team_index, int kind);

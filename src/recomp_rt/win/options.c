@@ -151,7 +151,7 @@ static const OptionDef defs[OPT_COUNT] = {
         "With no club: Holiday until a job offer in the side bar, and grey holiday settings that need a club."},
     /* Read at each build of the squad screen (assistant.c, picker.c). */
     [OPT_PICK_FOR_TACTIC] = {"pick_for_tactic", KIND_SWITCH, "off", NULL, 4, "Pick for tactic",
-        "Adds Pick best for tactic to the Assistant drop-down: each player is rated by what the match takes off him for where he plays, his Versatility and where your tactic moves him included. The fittest come first, and the bench covers each line of your tactic."},
+        "Adds Pick best for tactic to the Assistant drop-down: each player is rated by what the match takes off him for where he plays, where your tactic moves him included. The fittest come first, and the bench covers each line of your tactic."},
     /* 0.8.0 slice 5: the Rules tab sets them on the start screen, and a new game takes them (rules.c). */
 #define X(NAME, id, heading, key, values, first, label, desc) [OPT_RULE_##NAME] = {key, KIND_ENUM, "off", values, 5, \
         label, desc},

@@ -37,7 +37,6 @@ _Static_assert(SLOTS + MAX_SUBS <= PICK_SLOTS, "a Pick holds the eleven and the 
 #define KNOWN 0x543280u          /* cdecl (viewer manager, staff, index): 0 when the viewer's screens hide it */
 #define TACTIC_MASKS 0x12du      /* tactic: 11 u16, the slot of each position */
 #define TACTIC_MASKS2 0x14eu     /* tactic: 11 u16, the second slot of each, where the tactic moves him */
-#define VERSATILITY 0x42u        /* player data: u8 1 to 20 (database.h) */
 #define ENGINE_NIL 45            /* the penalty at which the match takes all of a player's worth (0x6f0440) */
 
 /* The positions of the substitutes. */
@@ -143,9 +142,10 @@ static int fit_bit(const Candidate *c, uint16_t mask, uint16_t *bit)
 
 static int fit(const Candidate *c, uint16_t mask) { return fit_bit(c, mask, NULL); }
 
-/* Pick best for tactic (PICK_FOR_TACTIC, option tactic_pick). Set while such a pick computes: the fit of a player is
- * then the match engine's own cost of where he plays, with his Versatility and the second slot the tactic moves him
- * to, in place of the lower of his position and side ratings. */
+/* Pick best for tactic (PICK_FOR_TACTIC, option pick_for_tactic). Set while such a pick computes: the fit of a player
+ * is then the match engine's own cost of where he plays, with the second slot the tactic moves him to, in place of the
+ * lower of his position and side ratings. The match then scales the cost by the hidden Versatility; the pick leaves
+ * that out, as every pick uses only what the manager's screens show. */
 static int engine;
 static uint16_t engine_masks[SLOTS], engine_masks2[SLOTS];
 
@@ -167,9 +167,9 @@ static int side_rating(const uint8_t *r, uint16_t m)
 }
 
 /* What the match takes off a player for where he plays, as it works it out before each match
- * (MATCH_PLAYER::calc_ratings 0x6eecb0, the s16 at +0x37): 0 for a natural, down to about -60. Each step truncates,
- * as the game's _ftol and integer halving do. */
-static int engine_penalty(const uint8_t *r, uint16_t mask, uint16_t mask2, int versatility)
+ * (MATCH_PLAYER::calc_ratings 0x6eecb0, the s16 at +0x37), before its Versatility scaling: 0 for a natural, down to
+ * about -60. Each step truncates, as the game's _ftol and integer halving do. */
+static int engine_penalty(const uint8_t *r, uint16_t mask, uint16_t mask2)
 {
     int sw = r[1], d = r[2], dm = r[3], m = r[4], am = r[5], f = r[6], wb = r[PK_WING_BACK];
     int mid = m > am - 5 ? m : am - 5, p = 0, side;
@@ -199,7 +199,7 @@ static int engine_penalty(const uint8_t *r, uint16_t mask, uint16_t mask2, int v
             if (mask2 & bits[i]) p += (int)((20 - rating[i]) * -0.75);
         if ((side = side_rating(r, mask2)) >= 0) p += side / 2 - 10;
     }
-    return (int)(p * (1.079 - 0.0395 * versatility));
+    return p;
 }
 
 /* The fit of a player for a slot mask out of 20 from the match's own penalty: 20 for a natural, 10 where the match
@@ -208,7 +208,7 @@ static double engine_fit(const Candidate *c, uint16_t mask)
 {
     uint8_t r[PK_RATINGS];
     for (int i = 0; i < PK_RATINGS; i++) r[i] = rd8(g_mem, c->data + 0x0f + (uint32_t)i);
-    int p = engine_penalty(r, mask, second_of(mask), rd8(g_mem, c->data + VERSATILITY));
+    int p = engine_penalty(r, mask, second_of(mask));
     double f = 20.0 * (ENGINE_NIL + p) / ENGINE_NIL;
     return f < 0 ? 0 : f;
 }
@@ -696,9 +696,20 @@ int picker_compute(uint32_t club, uint32_t team_index, int kind, Pick *out)
 int picker_compute_view(uint32_t club, uint32_t team_index, int kind, const uint16_t *formation, uint32_t viewer,
                         Pick *out)
 {
+    /* RECOMP_TACTIC_PICK_LOG=<file>: a Pick best for tactic writes its candidates and its pick there, as the picker
+     * check, and the second slots of the tactic. */
+    const char *log = kind == PICK_FOR_TACTIC && !dump_to ? getenv("RECOMP_TACTIC_PICK_LOG") : NULL;
+    if (log && *log) dump_to = fopen(log, "w");
     picking = 1;
     int n = compute(club, team_index, kind, formation, viewer, out);
     picking = 0;
+    if (log && *log && dump_to) {
+        fprintf(dump_to, "second\t");
+        for (int s = 0; s < SLOTS; s++) fprintf(dump_to, "%s%x", s ? " " : "", engine_masks2[s]);
+        fprintf(dump_to, "\n");
+        fclose(dump_to);
+        dump_to = NULL;
+    }
     engine = 0;
     return n;
 }
