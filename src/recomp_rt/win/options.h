@@ -75,6 +75,7 @@ typedef enum {
     OPT_RIGHT_CLICK_MENU,      /* switch, on: a right-click on a name opens its Action menu (keys.c) */
     OPT_POSITION_FIT,          /* switch, off: ratings by position and side on the profile (picker.c, issue 251) */
     OPT_HOLIDAY_JOB_OFFER,     /* 0.8.12 (issue 299): holiday_next.c */
+    OPT_PICK_FOR_TACTIC,       /* switch, off: Pick best for tactic in the Assistant drop-down (picker.c) */
     /* 0.8.0 slice 5: the rule options, enums, off: the default of a new game (rules.c). Add no option after them. */
 #define X(NAME, id, heading, key, values, first, label, desc) OPT_RULE_##NAME,
     RULE_LIST(X)

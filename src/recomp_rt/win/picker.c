@@ -7,6 +7,7 @@
 #include "turkish.h"
 
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,10 @@ _Static_assert(SLOTS + MAX_SUBS <= PICK_SLOTS, "a Pick holds the eleven and the 
 #define NATURAL 15               /* the game's "natural" rating (0x5b7d20) */
 #define ABLE 10
 #define KNOWN 0x543280u          /* cdecl (viewer manager, staff, index): 0 when the viewer's screens hide it */
+#define TACTIC_MASKS 0x12du      /* tactic: 11 u16, the slot of each position */
+#define TACTIC_MASKS2 0x14eu     /* tactic: 11 u16, the second slot of each, where the tactic moves him */
+#define VERSATILITY 0x42u        /* player data: u8 1 to 20 (database.h) */
+#define ENGINE_NIL 45            /* the penalty at which the match takes all of a player's worth (0x6f0440) */
 
 /* The positions of the substitutes. */
 static const uint16_t sub_masks[MAX_SUBS] = {0x1, 0x4, 0x10, 0x10, 0x40, 0x10, 0x4, 0x40, 0x10};
@@ -138,6 +143,82 @@ static int fit_bit(const Candidate *c, uint16_t mask, uint16_t *bit)
 
 static int fit(const Candidate *c, uint16_t mask) { return fit_bit(c, mask, NULL); }
 
+/* Pick best for tactic (PICK_FOR_TACTIC, option tactic_pick). Set while such a pick computes: the fit of a player is
+ * then the match engine's own cost of where he plays, with his Versatility and the second slot the tactic moves him
+ * to, in place of the lower of his position and side ratings. */
+static int engine;
+static uint16_t engine_masks[SLOTS], engine_masks2[SLOTS];
+
+/* The second slot of a slot mask of the tactic, 0 for none. */
+static uint16_t second_of(uint16_t mask)
+{
+    for (int s = 0; s < SLOTS; s++)
+        if (engine_masks[s] == mask) return engine_masks2[s];
+    return 0;
+}
+
+/* The side rating that a slot mask takes, or -1 for none: left, the better of centre and half of left, centre, the
+ * better of centre and half of right, right. */
+static int side_rating(const uint8_t *r, uint16_t m)
+{
+    int c = r[PK_CENTRE], hl = r[PK_LEFT] / 2, hr = r[PK_RIGHT] / 2;
+    return m & 0x80 ? r[PK_LEFT] : m & 0x100 ? (c > hl ? c : hl) : m & 0x200 ? c
+         : m & 0x400 ? (c > hr ? c : hr) : m & 0x800 ? r[PK_RIGHT] : -1;
+}
+
+/* What the match takes off a player for where he plays, as it works it out before each match
+ * (MATCH_PLAYER::calc_ratings 0x6eecb0, the s16 at +0x37): 0 for a natural, down to about -60. Each step truncates,
+ * as the game's _ftol and integer halving do. */
+static int engine_penalty(const uint8_t *r, uint16_t mask, uint16_t mask2, int versatility)
+{
+    int sw = r[1], d = r[2], dm = r[3], m = r[4], am = r[5], f = r[6], wb = r[PK_WING_BACK];
+    int mid = m > am - 5 ? m : am - 5, p = 0, side;
+    if (mask & 0x1) {
+        int bl = r[0] > 15 ? 20 : (int)(r[0] * 0.75 + 5);
+        p += 2 * bl - 40;
+    } else {
+        if (mask & 0x2) p += (int)((20 - sw) * -1.5);
+        else if (mask & 0x4) p += (int)((20 - d) * -1.5);
+        else if (mask & 0x8) {
+            /* a wide DM by where the tactic moves him (0x6eed8f..0x6eef40): on along the flank (or nowhere) at
+             * wing-back, back on it at D, into the middle at DM */
+            uint16_t to = mask2 ? mask2 : mask;
+            int x = dm;
+            if ((mask & 0x880) && (to & 0x880)) x = (to & 0x78) ? wb : (to & 0x6) ? d : dm;
+            p += (int)((20 - x) * -1.5);
+        } else if (mask & 0x10) p += (int)((20 - mid) * -1.5);
+        else if (mask & 0x20)
+            p += (mask & 0x880) ? (int)((20 - am) * -1.5) : (int)((20 - am * f * 0.05 + 0.5) * -1.5);
+        else if (mask & 0x40) p += (int)((20 - f) * -1.5);
+        if ((side = side_rating(r, mask)) >= 0) p += side - 20;
+    }
+    if (mask2 && mask2 != mask && !(mask & 0x1)) {
+        static const uint16_t bits[6] = {0x2, 0x4, 0x8, 0x10, 0x20, 0x40};
+        const int rating[6] = {sw, d, dm, mid, am, f};
+        for (int i = 0; i < 6; i++)
+            if (mask2 & bits[i]) p += (int)((20 - rating[i]) * -0.75);
+        if ((side = side_rating(r, mask2)) >= 0) p += side / 2 - 10;
+    }
+    return (int)(p * (1.079 - 0.0395 * versatility));
+}
+
+/* The fit of a player for a slot mask out of 20 from the match's own penalty: 20 for a natural, 10 where the match
+ * takes half his worth. */
+static double engine_fit(const Candidate *c, uint16_t mask)
+{
+    uint8_t r[PK_RATINGS];
+    for (int i = 0; i < PK_RATINGS; i++) r[i] = rd8(g_mem, c->data + 0x0f + (uint32_t)i);
+    int p = engine_penalty(r, mask, second_of(mask), rd8(g_mem, c->data + VERSATILITY));
+    double f = 20.0 * (ENGINE_NIL + p) / ENGINE_NIL;
+    return f < 0 ? 0 : f;
+}
+
+/* Below the fit a player needs to take a slot (ABLE). */
+static int low_fit(const Candidate *c, uint16_t mask)
+{
+    return engine ? engine_fit(c, mask) < ABLE : fit(c, mask) < ABLE;
+}
+
 /* The key attributes of a slot's position, for a player: the role and the fit, as value() takes them. */
 static int role_of(const Candidate *c, uint16_t mask, int *f)
 {
@@ -155,6 +236,12 @@ static int value(const Candidate *c, uint16_t mask)
 {
     if ((mask & 1) && rd8(g_mem, c->data + 0x0f) < ABLE) return -1;
     int f, role = role_of(c, mask, &f);
+    if (engine) {
+        int sum = 0, n = 0;
+        for (const uint8_t *k = pk_keys[role]; *k; k++)
+            if (c->attr[*k]) { sum += c->attr[*k]; n++; }
+        return n ? (int)floor(sum * engine_fit(c, mask) * 60 / n) : PICK_UNSCORED;
+    }
     return pick_value(c->attr, pk_keys[role], f);
 }
 
@@ -173,7 +260,7 @@ static long long weight(const Candidate *c, int first, uint16_t mask)
     if (r < 0) return -W_EMPTY;
     /* The rank less 1: a player with no score weighs -1, after every player with a score, with the same fit
      * and group. */
-    return r - 1 - (fit(c, mask) < ABLE ? W_LOW : 0) - (first ? 0 : W_OUT);
+    return r - 1 - (low_fit(c, mask) ? W_LOW : 0) - (first ? 0 : W_OUT);
 }
 
 /* The assignment of rows (slots) to columns of the highest total weight, exactly: the Hungarian method on the cost
@@ -240,13 +327,64 @@ static void assign(const Candidate *c, int n, const int *first, const uint16_t *
     assign_rows(c, n, first, masks, row_slot, rows, taken, team);
 }
 
+/* The line of a slot mask: 0 GK, 1 D (and SW), 2 M (DM to AM), 3 F. */
+static int line_of(uint16_t m) { return m & 0x1 ? 0 : m & 0x6 ? 1 : m & 0x38 ? 2 : 3; }
+
+/* The subs of Pick best for tactic: a keeper first, then the best spare man for each line the tactic has (D, M, F),
+ * then more for the lines with the most men in them, until the bench is full. A man is judged for a line by his best
+ * value over its slots; a player of the pick's first group (fit enough) comes before one outside it. */
+static void cover_bench(const Candidate *c, int n, const int *first, const uint16_t *masks, int slots, int *taken,
+                        int *team)
+{
+    int count[4] = {0}, order[3], lines = 0, need[MAX_SUBS], k = 0, room = slots - SLOTS;
+    for (int s = 0; s < SLOTS; s++) {
+        int l = line_of(masks[s]);
+        if (!l) continue;
+        if (!count[l]) order[lines++] = l;           /* the lines in the order the tactic has them */
+        count[l]++;
+    }
+    int busiest[3];
+    for (int i = 0; i < lines; i++) busiest[i] = order[i];
+    for (int i = 1; i < lines; i++)                  /* most men first; a stable sort, as Python's sorted */
+        for (int j = i; j > 0 && count[busiest[j]] > count[busiest[j - 1]]; j--) {
+            int t = busiest[j]; busiest[j] = busiest[j - 1]; busiest[j - 1] = t;
+        }
+    if (k < room) need[k++] = 0;
+    for (int l = 1; l <= 3 && k < room; l++)
+        if (count[l]) need[k++] = l;
+    while (k < room && lines)
+        for (int i = 0; i < lines && k < room; i++) need[k++] = busiest[i];
+    for (int s = SLOTS; s < slots; s++) team[s] = -1;
+    for (int i = 0; i < k; i++) {
+        int best = -1, best_first = 0, best_v = -1;
+        for (int p = 0; p < n; p++) {
+            if (taken[p]) continue;
+            int v = -1;
+            if (need[i] == 0) v = value(&c[p], 0x1);
+            else
+                for (int s = 0; s < SLOTS; s++)
+                    if (line_of(masks[s]) == need[i]) {
+                        int vs = value(&c[p], masks[s]);
+                        if (vs > v) v = vs;
+                    }
+            if (best < 0 || first[p] > best_first || (first[p] == best_first && v > best_v)) {
+                best = p; best_first = first[p]; best_v = v;
+            }
+        }
+        if (best < 0) break;
+        team[SLOTS + i] = best;
+        taken[best] = 1;
+    }
+}
+
 /* The pick: the eleven first, the best assignment of all candidates. The subs then come from the
- * players left over, by the same rule. */
+ * players left over, by the same rule, or for Pick best for tactic as cover for the tactic's lines. */
 static void solve(const Candidate *c, int n, const int *first, const uint16_t *masks, int slots, int *team)
 {
     int taken[50] = {0};
     assign(c, n, first, masks, 0, SLOTS, taken, team);
-    assign(c, n, first, masks, SLOTS, slots, taken, team);      /* MAX_SUBS <= SLOTS */
+    if (engine) cover_bench(c, n, first, masks, slots, taken, team);
+    else assign(c, n, first, masks, SLOTS, slots, taken, team);      /* MAX_SUBS <= SLOTS */
 }
 
 /* The best of the 11 slots for a player: the slot of his highest value (score), on a tie the higher fit. */
@@ -444,7 +582,19 @@ static int compute(uint32_t club, uint32_t team_index, int kind, const uint16_t 
     uint32_t manager = rd32(g_mem, club + MANAGER);
     uint32_t m[1] = {manager};
     uint32_t tactic = formation ? 0 : manager ? call_this(0x5fbd00u, rd32(g_mem, HUMANS), 1, m) : 0;
-    if ((!tactic && !formation) || kind < 1 || kind > 3) return 0;
+    if ((!tactic && !formation) || kind < 1 || (kind > 3 && kind != PICK_FOR_TACTIC)) return 0;
+    if (kind == PICK_FOR_TACTIC) {
+        if (!tactic) return 0;
+        /* The second slots count only when the tactic's look whole: a keeper first, a place for each other. */
+        int whole = rd16(g_mem, tactic + TACTIC_MASKS2) == 1;
+        for (int s = 0; s < SLOTS; s++) {
+            engine_masks[s] = (uint16_t)rd16(g_mem, tactic + TACTIC_MASKS + 2 * (uint32_t)s);
+            engine_masks2[s] = (uint16_t)rd16(g_mem, tactic + TACTIC_MASKS2 + 2 * (uint32_t)s);
+            if (s && !(engine_masks2[s] & 0xffe)) whole = 0;
+        }
+        if (!whole) memset(engine_masks2, 0, sizeof engine_masks2);
+        engine = 1;
+    }
     uint32_t fixture = team_index ? 0 : next_fixture(club);
     int subs = fixture ? (int)(rd8(g_mem, fixture + 0x4d) & 0xf) : DEFAULT_SUBS;
     if (subs > MAX_SUBS) subs = MAX_SUBS;
@@ -477,7 +627,8 @@ static int compute(uint32_t club, uint32_t team_index, int kind, const uint16_t 
     for (int s = 0; s < slots; s++) {
         out->masks[s] = masks[s];
         out->staff[s] = team[s] >= 0 ? c[team[s]].staff : 0;
-        out->fit[s] = team[s] >= 0 ? fit(&c[team[s]], masks[s]) : 0;
+        out->fit[s] = team[s] < 0 ? 0 : engine && s < SLOTS ? (int)(engine_fit(&c[team[s]], masks[s]) + 0.5)
+                    : fit(&c[team[s]], masks[s]);
         out->score[s] = team[s] >= 0 ? value(&c[team[s]], masks[s]) : 0;
     }
     bench(c, n, masks, slots, team, out);
@@ -548,6 +699,7 @@ int picker_compute_view(uint32_t club, uint32_t team_index, int kind, const uint
     picking = 1;
     int n = compute(club, team_index, kind, formation, viewer, out);
     picking = 0;
+    engine = 0;
     return n;
 }
 
@@ -633,7 +785,7 @@ int picker_depth(uint32_t club, uint32_t team_index, const uint16_t *formation, 
     return n;
 }
 
-/* kind 1: best team, 2: most match-fit, 3: under-21. Returns the number of players picked. */
+/* kind 1: best team, 2: most match-fit, 3: under-21, PICK_FOR_TACTIC: best for the tactic. Returns the number of players picked. */
 int picker_pick(uint32_t club, uint32_t team_index, int kind)
 {
     Pick p;

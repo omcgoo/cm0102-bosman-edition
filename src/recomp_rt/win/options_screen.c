@@ -174,6 +174,7 @@ static const Row rows[] = {
     /* 0.8.7 (issues 67 and 66) */
     {4, OPT_SAVED_TEAMS, ROW_SWITCH, "Assistant drop-down and\nTactics menu"},
     {4, OPT_TACTICS_PICK, ROW_SWITCH, "Click a place to pick\na player, drag to swap"},
+    {4, OPT_PICK_FOR_TACTIC, ROW_SWITCH, "Assistant drop-down:\nPick best for tactic"},
 };
 #define ROW_COUNT ((int)(sizeof rows / sizeof rows[0]))
 

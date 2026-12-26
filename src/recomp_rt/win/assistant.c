@@ -51,10 +51,12 @@ static uint32_t display(void)
 static uint32_t text(int i)
 {
     static const char *const texts[] = {"Assistant", "Pick best team", "Pick most match-fit team",
-                                        "Pick under-21 team", "Clear squad", "Undo clear", "Team views"};
-    static uint32_t at[7];
+                                        "Pick under-21 team", "Clear squad", "Undo clear", "Team views",
+                                        "Pick best for tactic"};
+    enum { TEXTS = sizeof texts / sizeof texts[0] };
+    static uint32_t at[TEXTS];
     if (!at[0])
-        for (int k = 0; k < 7; k++) at[k] = rt_alloc_str(texts[k]);
+        for (int k = 0; k < TEXTS; k++) at[k] = rt_alloc_str(texts[k]);
     return at[i];
 }
 
@@ -121,6 +123,7 @@ RT_WRAP(008040a0, cell_button)
     uint32_t button = (uint32_t)(int32_t)(int16_t)cpu.eax;
     uint32_t popup = popup_of(button);
     for (int i = 1; i <= 3; i++) popup_item(popup, text(i), PICK_ID, (uint32_t)i);
+    if (options_bool(OPT_PICK_FOR_TACTIC)) popup_item(popup, text(7), PICK_ID, PICK_FOR_TACTIC);
     popup_item(popup, text(undo ? 5 : 4), CLEAR_ID, undo);
     saved_teams_items(popup, node_slot(0), node_slot(1));    /* saved_teams = on (saved_teams.c, issue 67) */
     if (options_bool(OPT_SQUAD_VIEWS)) popup_item(popup, text(6), PICK_ID, VIEWS_KIND);
