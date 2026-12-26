@@ -93,6 +93,7 @@ static void check_defaults(void)
     CHECK(options_bool(OPT_STAFF_ATTRIBUTES) == 0);                                        /* issue 233 */
     CHECK(options_bool(OPT_SAVED_TEAMS) == 0 && options_bool(OPT_TACTICS_PICK) == 0);       /* issues 67, 66 */
     CHECK(options_bool(OPT_PICK_FOR_TACTIC) == 0);
+    CHECK(options_bool(OPT_PLAYER_ACTIONS) == 0);
     for (int id = OPT_RULE_NO_UNPROTECTED; id <= OPT_RULE_FIRST_SEASON_TICKETS; id++)      /* 0.8.0 slice 5 */
         CHECK(options_enum((OptionId)id) == 0 && !strcmp(options_string((OptionId)id), "off"));
     CHECK(options_enum(OPT_DATABASE) == DATABASE_3960);
@@ -142,6 +143,7 @@ int main(void)
     CHECK(strstr(get(), "# saved_teams = on|off (Saved teams). Save the eleven") != NULL);
     CHECK(strstr(get(), "# tactics_pick = on|off (Pick on tactics). On the tactics screen") != NULL);
     CHECK(strstr(get(), "\npick_for_tactic = off\n") != NULL);
+    CHECK(strstr(get(), "\nplayer_actions = off\n") != NULL);
     CHECK(strstr(get(), "# pick_for_tactic = on|off (Pick for tactic). Adds Pick best for tactic") != NULL);
     CHECK(strstr(get(), "\nscout_role_offers = off\n") != NULL);
     CHECK(strstr(get(), "\nhide_international_news = off\n") != NULL && strstr(get(), "\nreject_low_bids = off\n") != NULL);

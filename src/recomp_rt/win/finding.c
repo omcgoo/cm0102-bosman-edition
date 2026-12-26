@@ -49,6 +49,7 @@
 #define SCOUT_PAGE_ID 0x7d82u
 #define SCOUT_SQUAD_ID 0x7d83u      /* data: the club */
 #define GROUP_SET_ID 0x7d84u        /* data: the group 0 to 3 */
+#define PLAYER_ACTION_ID 0x7d85u    /* data: the player action (player_actions.c) */
 #define GROUP_ROW 0x80000000u
 
 enum { AGE_FROM, AGE_TO, MIN_CA, MIN_PA, VALUES };
@@ -372,12 +373,25 @@ RT_WRAP(00870700, finding_profile)
                           rd16(g_mem, TEXT_TITLE), text(item[g]), 0, GROUP_SET_ID, (uint32_t)g, (uint32_t)popup};
         call_this(WIDGET_CREATE, d, 18, a);
     }
+    const char *label[8];
+    uint32_t act[8];
+    int k = player_actions_list(staff, manager(), label, act, 8);
+    for (int i = 0; i < k; i++) {
+        uint32_t a[18] = {2, 0, 0, 0, 0, 0, 0, 0x10, rd16(g_mem, POPUP_COLOUR), rd16(g_mem, TEXT_YELLOW), 1, 1,
+                          rd16(g_mem, TEXT_TITLE), text(label[i]), 0, PLAYER_ACTION_ID, act[i], (uint32_t)popup};
+        call_this(WIDGET_CREATE, d, 18, a);
+    }
     cpu.eax = eax;
 }
 
 RT_WRAP(00888260, finding_profile_input)
 {
     int16_t w = (int16_t)rt_arg(0);
+    if (w >= 0 && widget_link(w) == PLAYER_ACTION_ID) {
+        player_actions_run(node_slot(0), manager(), widget_data(w));
+        rt_ret_cdecl(REBUILD);
+        return;
+    }
     if (w >= 0 && widget_link(w) == GROUP_SET_ID) {
         uint32_t staff = node_slot(0), m = manager();
         if (staff && m) {

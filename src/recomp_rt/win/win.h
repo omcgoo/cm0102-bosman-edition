@@ -254,6 +254,11 @@ int picker_depth(uint32_t club, uint32_t team_index, const uint16_t *formation, 
  * lines. */
 #define PICK_FOR_TACTIC 5
 int picker_pick(uint32_t club, uint32_t team_index, int kind);
+int picker_place(uint32_t club, uint32_t staff, int now_slot, uint16_t *mask, int *role);
+/* The player actions of a profile's Action menu (player_actions.c, option player_actions): up to max items, a label and
+ * the data of each, for a player of the manager's club; and the run of one. */
+int player_actions_list(uint32_t staff, uint32_t manager, const char **label, uint32_t *data, int max);
+void player_actions_run(uint32_t staff, uint32_t manager, uint32_t act);
 /* Saved teams (issue 67): fills the slots s with want[s] set, from the players able to play the next match and not in
  * staff[] (PICK_SLOTS staff records, 0 empty), as Pick best team would. */
 int picker_fill(uint32_t club, uint32_t team_index, uint32_t *staff, const int *want);

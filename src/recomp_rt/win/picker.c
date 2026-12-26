@@ -149,6 +149,20 @@ static int fit(const Candidate *c, uint16_t mask) { return fit_bit(c, mask, NULL
 static int engine;
 static uint16_t engine_masks[SLOTS], engine_masks2[SLOTS];
 
+/* Starts the rule of Pick best for tactic for a tactic: its slots and second slots. The second slots count only when
+ * they look whole: a keeper first, a place for each other. */
+static void engine_begin(uint32_t tactic)
+{
+    int whole = rd16(g_mem, tactic + TACTIC_MASKS2) == 1;
+    for (int s = 0; s < SLOTS; s++) {
+        engine_masks[s] = (uint16_t)rd16(g_mem, tactic + TACTIC_MASKS + 2 * (uint32_t)s);
+        engine_masks2[s] = (uint16_t)rd16(g_mem, tactic + TACTIC_MASKS2 + 2 * (uint32_t)s);
+        if (s && !(engine_masks2[s] & 0xffe)) whole = 0;
+    }
+    if (!whole) memset(engine_masks2, 0, sizeof engine_masks2);
+    engine = 1;
+}
+
 /* The second slot of a slot mask of the tactic, 0 for none. */
 static uint16_t second_of(uint16_t mask)
 {
@@ -585,15 +599,7 @@ static int compute(uint32_t club, uint32_t team_index, int kind, const uint16_t 
     if ((!tactic && !formation) || kind < 1 || (kind > 3 && kind != PICK_FOR_TACTIC)) return 0;
     if (kind == PICK_FOR_TACTIC) {
         if (!tactic) return 0;
-        /* The second slots count only when the tactic's look whole: a keeper first, a place for each other. */
-        int whole = rd16(g_mem, tactic + TACTIC_MASKS2) == 1;
-        for (int s = 0; s < SLOTS; s++) {
-            engine_masks[s] = (uint16_t)rd16(g_mem, tactic + TACTIC_MASKS + 2 * (uint32_t)s);
-            engine_masks2[s] = (uint16_t)rd16(g_mem, tactic + TACTIC_MASKS2 + 2 * (uint32_t)s);
-            if (s && !(engine_masks2[s] & 0xffe)) whole = 0;
-        }
-        if (!whole) memset(engine_masks2, 0, sizeof engine_masks2);
-        engine = 1;
+        engine_begin(tactic);
     }
     uint32_t fixture = team_index ? 0 : next_fixture(club);
     int subs = fixture ? (int)(rd8(g_mem, fixture + 0x4d) & 0xf) : DEFAULT_SUBS;
@@ -893,6 +899,40 @@ int picker_squad(uint32_t club, uint32_t team_index, int slot, PickRow *rows, in
             PickRow t = *x; *x = *y; *y = t;
         }
     return k;
+}
+
+/* The player actions of a profile (player_actions.c): the best of the active tactic's 11 places for a player by the
+ * rule of Pick best for tactic, or -1. *mask: its slot mask. *role: the role (ROLE_*) of the place now_slot when it
+ * is 0 to 10, else of the best place. */
+int picker_place(uint32_t club, uint32_t staff, int now_slot, uint16_t *mask, int *role)
+{
+    uint32_t tactic = active_tactic(club);
+    if (!tactic || !staff || !rd32(g_mem, staff + PLAYER_DATA)) return -1;
+    Candidate c;
+    memset(&c, 0, sizeof c);
+    c.staff = staff;
+    c.data = rd32(g_mem, staff + PLAYER_DATA);
+    picking = 1;
+    for (uint32_t k = 1; k <= ATTRIBUTES; k++) c.attr[k] = (uint8_t)picker_shown_attribute(0, staff, k);
+    picking = 0;
+    engine_begin(tactic);
+    int best = -1, best_rank = -1;
+    double best_fit = -1;
+    for (int s = 0; s < SLOTS; s++) {
+        int r = rank_of(value(&c, engine_masks[s]));
+        double f = engine_fit(&c, engine_masks[s]);
+        if (r < 0 || r < best_rank || (r == best_rank && f <= best_fit)) continue;
+        best = s;
+        best_rank = r;
+        best_fit = f;
+    }
+    int at = now_slot >= 0 && now_slot < SLOTS ? now_slot : best, f;
+    if (best >= 0) {
+        *mask = engine_masks[best];
+        *role = role_of(&c, engine_masks[at], &f);
+    }
+    engine = 0;
+    return best;
 }
 
 /* The picker check (tests/smoke/picker_check.py): with RECOMP_PICK_CHECK=<file>, at the first human turn the runtime

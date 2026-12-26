@@ -150,6 +150,8 @@ static const OptionDef defs[OPT_COUNT] = {
     [OPT_HOLIDAY_JOB_OFFER] = {"holiday_job_offer", KIND_SWITCH, "off", NULL, 2, "Job offer holiday",
         "With no club: Holiday until a job offer in the side bar, and grey holiday settings that need a club."},
     /* Read at each build of the squad screen (assistant.c, picker.c). */
+    [OPT_PLAYER_ACTIONS] = {"player_actions", KIND_SWITCH, "off", NULL, 4, "Player actions",
+        "Adds to the Action menu of your own player: Pick at his best place in your tactic, Take free kicks, corners or penalties, and Train on the schedule that suits his place best with your coaches."},
     [OPT_PICK_FOR_TACTIC] = {"pick_for_tactic", KIND_SWITCH, "off", NULL, 4, "Pick for tactic",
         "Adds Pick best for tactic to the Assistant drop-down: each player is rated by what the match takes off him for where he plays, where your tactic moves him included. The fittest come first, and the bench covers each line of your tactic."},
     /* 0.8.0 slice 5: the Rules tab sets them on the start screen, and a new game takes them (rules.c). */
