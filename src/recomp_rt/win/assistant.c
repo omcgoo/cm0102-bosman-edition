@@ -26,6 +26,10 @@ extern const uint32_t rt_site_squad_clear, rt_site_squad_filter;
 #define CELL_BUTTON 0x8040a0u    /* the cell button create, for the Assistant button of another club */
 #define BUTTON_COLOUR 0xae317eu  /* u16 colours of the Clear Squad button (0x458ad0) */
 #define BUTTON_TEXT 0xae3184u
+#define PLAYER_MANAGER 0xb74c26u /* the manager of a player slot, 0x300 bytes apart */
+#define NAME_LINK 0x7d7u         /* the id of a name's link, its data the staff record */
+#define PLAYER_ACTION_ID 0x7d85u /* the player actions (player_actions.c), data the action */
+#define SQUAD_BUILD 0x454900u    /* the build of the squad screen */
 
 static uint32_t call_this(uint32_t fn, uint32_t self, int n, const uint32_t *args)
 {
@@ -58,6 +62,70 @@ static uint32_t text(int i)
     if (!at[0])
         for (int k = 0; k < TEXTS; k++) at[k] = rt_alloc_str(texts[k]);
     return at[i];
+}
+
+/* --- The player actions of a right-click on a name of your squad list (option player_actions) ---
+ * The right-click presses the name as a click would (user32.c); the squad input then builds the screen again instead
+ * of opening the profile, the build adds the player's actions to the Assistant drop-down, and user32.c opens it. */
+static uint32_t actions_wanted;  /* the staff of the name that the right-click pressed */
+static uint32_t actions_staff;   /* the staff of the actions in the drop-down */
+static int actions_build;        /* the next build adds them */
+static int actions_shown = -1;   /* the Assistant button of that build, for user32.c */
+
+static uint32_t manager(void)
+{
+    return rd32(g_mem, PLAYER_MANAGER + (uint32_t)(int32_t)(int16_t)rd16(g_mem, PLAYER_SLOT) * 0x300u);
+}
+
+int assistant_actions_for(uint32_t staff)
+{
+    actions_wanted = 0;
+    actions_shown = -1;
+    if (!staff || waits_polled_build() != SQUAD_BUILD || !options_bool(OPT_PLAYER_ACTIONS)) return 0;
+    actions_wanted = staff;     /* the squad input decides, with the game's own manager and club */
+    return 1;
+}
+
+int assistant_actions_button(int *x, int *y)
+{
+    if (actions_shown < 0 || waits_polled_build() != SQUAD_BUILD) return 0;
+    uint32_t w = keys_display + WIDGET_ID - 8 + (uint32_t)actions_shown * WIDGET_SIZE;   /* the display that polled */
+    *x = ((int32_t)rd32(g_mem, w + 0x10) + (int32_t)rd32(g_mem, w + 0x18)) / 2;
+    *y = ((int32_t)rd32(g_mem, w + 0x14) + (int32_t)rd32(g_mem, w + 0x1c)) / 2;
+    actions_shown = -1;
+    return 1;
+}
+
+static void popup_item(uint32_t popup, uint32_t t, uint32_t id, uint32_t data);
+static int zone_always(void) { return 1; }
+
+/* A text of the heap for an item: the widget create copies it. */
+static uint32_t scratch_text(const char *s)
+{
+    static uint32_t at;
+    if (!at) {
+        int (*was)(void) = rt_heap_zone;
+        rt_heap_zone = zone_always;
+        at = rt_alloc_zero(128);
+        rt_heap_zone = was;
+    }
+    win_put_str(at, s, 120);
+    return at;
+}
+
+static void add_actions(uint32_t popup)
+{
+    const char *label[8];
+    uint32_t data[8];
+    int k = player_actions_list(actions_staff, manager(), label, data, 8);
+    uint32_t common = rd32(g_mem, actions_staff + 0xc), second = rd32(g_mem, actions_staff + 0x8);
+    const char *name = common && g_mem[common] ? (const char *)(g_mem + common)
+                     : second ? (const char *)(g_mem + second) : "";
+    for (int i = 0; i < k; i++) {
+        char t[96];
+        snprintf(t, sizeof t, "%s: %s", name, label[i]);
+        popup_item(popup, scratch_text(t), PLAYER_ACTION_ID, data[i]);
+    }
 }
 
 void o_008040a0(void);
@@ -127,6 +195,11 @@ RT_WRAP(008040a0, cell_button)
     popup_item(popup, text(undo ? 5 : 4), CLEAR_ID, undo);
     saved_teams_items(popup, node_slot(0), node_slot(1));    /* saved_teams = on (saved_teams.c, issue 67) */
     if (options_bool(OPT_SQUAD_VIEWS)) popup_item(popup, text(6), PICK_ID, VIEWS_KIND);
+    if (actions_build && actions_staff) {
+        add_actions(popup);
+        actions_shown = (int)(int16_t)button;
+    }
+    actions_build = 0;
     cpu.eax = button;
 }
 
@@ -134,6 +207,29 @@ RT_WRAP(008040a0, cell_button)
 RT_WRAP(004671f0, squad_input)
 {
     int16_t w = (int16_t)rt_arg(0);
+    if (w >= 0 && actions_wanted) {
+        uint32_t at = display() + WIDGET_ID + (uint32_t)w * WIDGET_SIZE;
+        const char *label[8];
+        uint32_t data[8];
+        int name = (uint16_t)rd32(g_mem, at) == NAME_LINK && rd32(g_mem, at + 0x40) == actions_wanted &&
+                   player_actions_list(actions_wanted, manager(), label, data, 8) > 0;
+        if (name) {
+            actions_staff = actions_wanted;
+            actions_build = 1;
+        }
+        actions_wanted = 0;
+        if (name) {
+            fprintf(stderr, "recomp: player actions: the squad screen again, with the actions\n");
+            rt_ret_cdecl(REBUILD);
+            return;
+        }
+    }
+    if (w >= 0 && (uint16_t)rd32(g_mem, display() + WIDGET_ID + (uint32_t)w * WIDGET_SIZE) == PLAYER_ACTION_ID) {
+        player_actions_run(actions_staff, manager(),
+                           rd32(g_mem, display() + WIDGET_ID + (uint32_t)w * WIDGET_SIZE + 0x40));
+        rt_ret_cdecl(REBUILD);
+        return;
+    }
     if (w < 0 || node_slot(4) != 1) {
         o_004671f0();
         return;

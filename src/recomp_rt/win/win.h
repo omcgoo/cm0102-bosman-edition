@@ -259,6 +259,10 @@ int picker_place(uint32_t club, uint32_t staff, int now_slot, uint16_t *mask, in
  * the data of each, for a player of the manager's club; and the run of one. */
 int player_actions_list(uint32_t staff, uint32_t manager, const char **label, uint32_t *data, int max);
 void player_actions_run(uint32_t staff, uint32_t manager, uint32_t act);
+/* A right-click on a name of your squad list with player_actions on (assistant.c): 1 when the squad screen will show
+ * his actions in the Assistant drop-down instead of opening his profile; then the place of that button, once built. */
+int assistant_actions_for(uint32_t staff);
+int assistant_actions_button(int *x, int *y);
 /* Saved teams (issue 67): fills the slots s with want[s] set, from the players able to play the next match and not in
  * staff[] (PICK_SLOTS staff records, 0 empty), as Pick best team would. */
 int picker_fill(uint32_t club, uint32_t team_index, uint32_t *staff, const int *want);

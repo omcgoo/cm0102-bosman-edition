@@ -25,6 +25,8 @@ CALLBACK_FILES = ("picker.c", "assistant.c", "commentary.c", "holiday_next.c", "
 
 # address: (bytes of the first eight, name)
 CALLBACKS = {
+    # player actions (assistant.c): the squad screen, compared with the top build, not called.
+    0x454900: ("6aff64a100000000", "the squad screen's build"),
     # 0.8.0 slice 33 (real_players.c): a real player takes over a new player.
     0x538EC0: ("81ec78020000568b", "staff_normalise_player_physical_attributes (staff), cdecl"),
     0x538BC0: ("81ec740200005356", "staff_normalise_player_attributes (staff), cdecl"),
